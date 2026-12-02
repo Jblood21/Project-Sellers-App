@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 
-import { autoLocate, autoLocateAll, options, queryFor } from '../lib/autoLocate.js';
+import { autoLocate, autoLocateAll, autoLocatePlaces, options, queryFor } from '../lib/autoLocate.js';
 import { hooks } from '../lib/geocode.js';
 import { backends, startBackend } from './fixtures/harness.js';
 
@@ -115,6 +115,53 @@ for (const kind of backends()) {
         const n = await autoLocateAll(store);
         assert.ok(n >= 1, 'the sweep put it back');
       } finally { options.cooldownMs = 6 * 60 * 60 * 1000; }
+    });
+
+    test('places with no dot are placed by themselves: by address or name, near the home, once, and never over a dot', async () => {
+      const comm = (await api('/api/admin/communities', { token: owner, method: 'POST', body: { name: 'Dot Place', location: 'Lehi, UT' } })).body;
+      await settleFor(comm.id);
+      const add = (body) => api(`/api/admin/communities/${comm.id}/highlights`, { token: owner, method: 'POST', body });
+      // Saved while no look-up could find them (the stand-in answers nothing for "Nowhere"), so they have no dot.
+      const a = (await add({ category: 'parks', name: 'Nowhere Park' })).body;
+      const b = (await add({ category: 'schools', name: 'Old School', address: 'Nowhere Rd 5' })).body;
+      const c = (await add({ category: 'gym', name: 'Hand Placed Gym', lat: 41.5, lng: -112.5 })).body;
+      assert.equal(a.lat, null);
+      assert.equal(c.lat, 41.5);
+      // Now the services know them.
+      const known = hooks.fetch;
+      const seen = [];
+      hooks.fetch = async (url) => {
+        const u = new URL(url);
+        seen.push({ host: u.hostname, q: u.searchParams.get('q') ?? u.searchParams.get('address'), view: u.searchParams.get('viewbox') });
+        if (u.hostname.includes('census')) return new Response(JSON.stringify({ result: { addressMatches: [] } }), { status: 200 });
+        return new Response(JSON.stringify([{ lat: '40.41', lon: '-111.91', display_name: 'x' }]), { status: 200 });
+      };
+      options.cooldownMs = 0;
+      try {
+        const n = await autoLocatePlaces(store, await store.getCommunity(comm.id));
+        assert.equal(n, 2, 'both without a dot');
+        const after = (await api(`/api/c/${comm.id}`)).body.highlights;
+        assert.equal(after.find((h) => h.id === a.id).lat, 40.41);
+        assert.equal(after.find((h) => h.id === b.id).lng, -111.91);
+        assert.equal(after.find((h) => h.id === c.id).lat, 41.5, 'a dot that was there is untouched');
+        assert.ok(seen.some((s) => /Nowhere Park, Lehi, UT/.test(s.q)), 'a name is searched with the town');
+        assert.ok(seen.some((s) => /Nowhere Rd 5, Lehi, UT/.test(s.q)), 'an address is searched with the town');
+        assert.ok(seen.some((s) => s.view), 'leaning toward the home');
+        assert.equal(await autoLocatePlaces(store, await store.getCommunity(comm.id)), 0, 'nothing left to place');
+      } finally { options.cooldownMs = 6 * 60 * 60 * 1000; hooks.fetch = known; }
+    });
+
+    test('the cool-down keeps a failed look-up of places from being retried at once', async () => {
+      const comm = (await api('/api/admin/communities', { token: owner, method: 'POST', body: { name: 'Cool Down', location: 'Lehi, UT' } })).body;
+      await settleFor(comm.id);
+      await api(`/api/admin/communities/${comm.id}/highlights`, { token: owner, method: 'POST', body: { category: 'parks', name: 'Nowhere Trail' } });
+      asked = [];
+      options.cooldownMs = 0;
+      try { assert.equal(await autoLocatePlaces(store, await store.getCommunity(comm.id)), 0); } finally { options.cooldownMs = 6 * 60 * 60 * 1000; }
+      const first = asked.length;
+      assert.ok(first > 0, 'it tried');
+      assert.equal(await autoLocatePlaces(store, await store.getCommunity(comm.id)), 0);
+      assert.equal(asked.length, first, 'and does not try again inside the cool-down');
     });
   });
 }

@@ -303,9 +303,11 @@ export function publicRouter() {
     const store = await getStore();
     const payload = await loadPublicCommunity(store, req.params.communityId);
     if (!payload) return res.status(404).json({ error: 'This link isn’t active anymore. Ask whoever shared it for a new one.' });
-    // The first time somebody opens one that is not on the map yet, it is looked up in the background (not sooner than the
-    // cool-down again), so the next visitor sees the map without anybody having pressed a button.
-    if (!pointOf({ lat: payload.settings?.mapLat, lng: payload.settings?.mapLng })) autoLocateInBackground(store, payload);
+    // The first time somebody opens one that is not on the map yet, or has a place with no dot, it is looked up in the
+    // background (not sooner than the cool-down again), so the next visitor sees the map without anybody pressing a button.
+    if (!pointOf({ lat: payload.settings?.mapLat, lng: payload.settings?.mapLng }) || (payload.highlights ?? []).some((h) => !pointOf(h))) {
+      autoLocateInBackground(store, payload);
+    }
     res.json(payload);
   });
 

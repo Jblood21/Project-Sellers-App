@@ -50,18 +50,67 @@ export async function autoLocate(store, community, { force = false } = {}) {
   }
 }
 
-/** Fire and forget, for a request that must not wait on a map service. */
-export function autoLocateInBackground(store, community) {
-  autoLocate(store, community).catch(() => {});
+/**
+ * Looks a place up for the map: by its address when it has one, otherwise by its name and the community's town, leaning
+ * toward the home's own pin so a name does not land in another city. `trace` collects the reasons for a failure.
+ */
+export const findPlace = ({ name, address }, community, trace = null) => geocode(
+  [address || name, community?.location].filter(Boolean).join(', '),
+  { near: pointOf({ lat: community?.settings?.mapLat, lng: community?.settings?.mapLng }), trace },
+);
+
+const placesTried = new Map(); // community id -> when its places were last tried
+
+/**
+ * Puts every place of this community that has no dot on the map, with nobody pressing "Place them on the map" (the
+ * places saved before the map existed, or whose look-up failed). At most 30 a try, and not again inside the cool-down.
+ * Answers how many were placed. Never throws.
+ */
+export async function autoLocatePlaces(store, community, { force = false } = {}) {
+  try {
+    if (!enabled() || !community?.id) return 0;
+    if (!force && Date.now() - (placesTried.get(community.id) ?? 0) < options.cooldownMs) return 0;
+    const waiting = (await store.listHighlights(community.id)).filter((h) => !pointOf(h)).slice(0, 30);
+    if (!waiting.length) return 0;
+    placesTried.set(community.id, Date.now());
+    let placed = 0;
+    for (const place of waiting) {
+      const found = await findPlace(place, community);
+      if (!found) continue;
+      // Still without a point (somebody may have placed it by hand while the look-up ran).
+      const now = (await store.listHighlights(community.id)).find((h) => h.id === place.id);
+      if (!now || pointOf(now)) continue;
+      await store.updateHighlight(place.id, { lat: found.lat, lng: found.lng });
+      placed += 1;
+    }
+    return placed;
+  } catch (err) {
+    console.warn(`Auto-locate of places failed: ${err?.message ?? err}`);
+    return 0;
+  }
 }
 
-/** Everything already there that has no point yet, one at a time (the geocoder spaces its own requests). */
+/** One community, whole: its own point first (the places lean toward it), then its places. */
+async function locateAllOf(store, community) {
+  await autoLocate(store, community);
+  const fresh = (await store.getCommunity(community.id)) ?? community;
+  await autoLocatePlaces(store, fresh);
+}
+
+/** Fire and forget, for a request that must not wait on a map service. */
+export function autoLocateInBackground(store, community) {
+  locateAllOf(store, community).catch(() => {});
+}
+
+/** Everything already there that has no point yet (the community, or any of its places), one at a time. */
 export async function autoLocateAll(store) {
   if (!enabled()) return 0;
   let placed = 0;
   try {
     for (const community of await store.listCommunities()) {
       if (await autoLocate(store, community)) placed += 1;
+      const fresh = (await store.getCommunity(community.id)) ?? community;
+      placed += await autoLocatePlaces(store, fresh);
     }
   } catch (err) {
     console.warn(`Auto-locate sweep failed: ${err?.message ?? err}`);
