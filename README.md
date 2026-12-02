@@ -1092,7 +1092,7 @@ places (`hasNeighborhood`).
 Nobody has to press anything to put a listing or community on the map: `server/lib/autoLocate.js` looks it up in the background when it is made,
 the first time somebody opens one that is not on the map, and once for everything already there when the server starts (a listing by its address and
 city, a community by its name and location, never one whose location is still "Location TBD"). A failed look-up is tried again after six hours, and a
-point somebody set by hand or with the Find button is never replaced. The test script sets `AUTO_LOCATE=off` so no test reaches the network.
+point somebody set by hand or with the Find button is never replaced. The same goes for the places: any place with no dot is looked up by its address, or by its name and the town, leaning toward the home's point, so "Place them on the map" is only for retrying by hand. The test script sets `AUTO_LOCATE=off` so no test reaches the network.
 
 ## The privacy box at sign-in
 

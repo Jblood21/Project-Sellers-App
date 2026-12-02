@@ -20,7 +20,7 @@ import { CUSTOM_KEYS, customThemeFrom, normalizeHex } from '../../shared/customT
 import { HOME_NUMBER_RULES, SETTING_NUMBER_RULES, creditOrderProblem, readHomeNumbers, readSetting } from '../../shared/numberInput.js';
 import { readHomeFacts } from '../../shared/homeFacts.js';
 import { pointOf, readPlaceExtras } from '../../shared/neighborhood.js';
-import { autoLocateInBackground } from '../lib/autoLocate.js';
+import { autoLocateInBackground, findPlace } from '../lib/autoLocate.js';
 import { geocode } from '../lib/geocode.js';
 import { SCENARIO_ASSUMPTIONS_MAX, cleanPicks, validEffectiveDate } from '../../shared/rateScenarios.js';
 import { cleanListingLink, fetchPage, fetchPhoto, readListingPage } from '../lib/listingImport.js';
@@ -2030,14 +2030,6 @@ export function adminRouter() {
   });
 
   // ── area highlights ──────────────────────────────────────────────────────
-  /**
-   * Looks a place up for the map: by its address when it has one, otherwise by its name and the community's town,
-   * leaning toward the home's own pin so a name does not land in another city.
-   */
-  const findPlace = ({ name, address }, community, trace = null) => geocode(
-    [address || name, community?.location].filter(Boolean).join(', '),
-    { near: pointOf({ lat: community?.settings?.mapLat, lng: community?.settings?.mapLng }), trace },
-  );
   /** The reasons the map services gave, once each, as one sentence ('' when there were none). */
   const becauseOf = (trace) => {
     const reasons = [...new Set(trace)];
